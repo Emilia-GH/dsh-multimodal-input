@@ -1,0 +1,245 @@
+function installMedia(ctx, api) {
+  const owner = ctx.get('conversation')
+  const marker = '__dsh_mm1__', limit = 32 * 1024 * 1024
+  const cache = new Map()
+  let bytes = 0
+  const kind = name => /\.mp4$/i.test(name) ? 'video' : /\.(mp3|wav|ogg)$/i.test(name) ? 'audio' : null
+  const marked = file => file?.name?.startsWith(marker) && kind(file.name)
+  const keyOf = (session, ref) => JSON.stringify([session, ref.attachmentId, ref.name])
+  const button = {background:'transparent',color:'inherit',font:'inherit',cursor:'pointer',border:'1px solid color-mix(in srgb,currentColor 20%,transparent)',borderRadius:12,padding:'4px 9px'}
+  function decorate(card,body,ref,source) {
+    const doc = card.ownerDocument, tag = kind(ref.name), title = ref.name.slice(marker.length)
+    const el = name=>doc.createElement(name)
+    const wrap=el('span'), header=el('span'), label=el('span'), meta=el('small'), player=el(tag), retry=el('button')
+    const svg = name=>doc.createElementNS('http://www.w3.org/2000/svg',name)
+    const icon=svg('svg'), path=svg('path')
+    icon.setAttribute('viewBox','0 0 24 24')
+    icon.setAttribute('aria-hidden','true')
+    path.setAttribute('d',tag==='audio'?'M4 10v4m4-9v14m4-16v18m4-14v10m4-7v4':'M4 5h16v14H4ZM10 9l5 3-5 3Z')
+    icon.append(path)
+    label.textContent=wrap.title=title
+    // Browser File inherits Blob.bytes(), whereas stored references have numeric bytes.
+    const size=typeof ref.bytes==='number' ? ref.bytes : ref.size
+    const format=title.split('.').pop().toUpperCase()
+    meta.textContent=Number.isFinite(size) ? format+' · '+(size>=1048576?(size/1048576).toFixed(1)+' MB':Math.ceil(size/1024)+' KB') : format
+    header.append(icon,label,meta)
+    player.tabIndex=0
+    player.controls=true
+    player.playsInline=true
+    player.preload='metadata'
+    player.setAttribute('aria-label',title)
+    retry.type='button'
+    retry.hidden=true
+    retry.textContent='无法播放，点此重试'
+    wrap.dataset.mmPreview=card.dataset.mmCard=tag
+    wrap.append(header,player,retry)
+    body.append(wrap)
+    let url, ticket, observer
+    function failed(){player.hidden=true;retry.hidden=false}
+    async function load(){
+      ticket?.abort()
+      const controller = ticket = new AbortController()
+      retry.hidden=true;player.hidden=false
+      try {
+        const blob=await source(controller.signal)
+        if (controller.signal.aborted) return
+        if(url) URL.revokeObjectURL(url)
+        url=URL.createObjectURL(blob)
+        player.src=url
+      } catch {if (!controller.signal.aborted) failed()}
+    }
+    retry.onclick=load
+    player.onerror=failed
+    if (body===card && typeof IntersectionObserver==='function') {
+      observer=new IntersectionObserver(entries=>{
+        if(entries.some(e=>e.isIntersecting)){observer.disconnect();load()}
+      },{rootMargin:'160px'})
+      observer.observe(card)
+    } else load()
+    return {file:ref,wrap,dispose(){
+      observer?.disconnect();ticket?.abort();player.onerror=null;player.pause()
+      wrap.remove();delete card.dataset.mmCard
+      if (url) URL.revokeObjectURL(url)
+    }}
+  }
+  // Decorate only ready FileCards. The rail owns placement, scrolling and removal.
+  function previewCards(seat, files) {
+    const mounted = new Map()
+    function sync() {
+      const pending = files.slice()
+      const live = new Map()
+      for (const card of seat.querySelectorAll('[data-composer-card] div[title^="__dsh_mm1__"]')) {
+        const index = pending.findIndex(d=>d.file.name===card.title)
+        if (index<0) continue
+        const {file} = pending.splice(index,1)[0]
+        const [icon,body,remove,progress] = card.children
+        if (icon?.tagName!=='SPAN' || body?.tagName!=='SPAN' || remove?.tagName!=='BUTTON' || progress || body.firstElementChild?.textContent!==file.name) continue
+        live.set(card,{file,body})
+      }
+      for (const [card,item] of mounted) {
+        const current = live.get(card)
+        if (current?.file===item.file && item.wrap.parentNode===current.body) continue
+        item.dispose()
+        mounted.delete(card)
+      }
+      for (const [card,{file,body}] of live) {
+        if (mounted.has(card)) continue
+        mounted.set(card,decorate(card,body,file,()=>file))
+      }
+    }
+    const observer = new MutationObserver(sync)
+    sync()
+    observer.observe(seat,{childList:true,subtree:true,attributes:true,attributeFilter:['title']})
+    return ()=>{ observer.disconnect(); for (const item of mounted.values()) item.dispose() }
+  }
+  const previewCSS = `
+    [data-composer-card] div:has(> [data-mm-card]), [data-composer-card] div[data-mm-card] {height:auto}
+    [data-composer-card] div[data-mm-card], [data-message-attachments] span[data-mm-card] {
+      width:min(328px,72vw); max-width:100%; flex:0 1 auto; padding:10px; vertical-align:top;
+      border-radius:var(--dsw-radius-xl); text-align:left; color:var(--dsw-alias-label-primary);
+      background:var(--dsw-specific-input-major); box-sizing:border-box; align-self:flex-start
+    }
+    [data-message-attachments] [data-mm-card] > :not([data-mm-preview]),
+    div[data-mm-card] > span:first-child, div[data-mm-card] > span:nth-child(2) > span:not([data-mm-preview]) {display:none}
+    div[data-mm-card] > span:nth-child(2) {padding:0}
+    [data-mm-preview] {display:flex; flex-direction:column; min-width:0; width:100%; gap:8px}
+    [data-mm-preview] > span {display:grid; grid-template-columns:34px minmax(0,1fr); column-gap:9px; padding:0 19px 0 3px; align-items:center}
+    [data-mm-preview] svg {grid-row:span 2; width:22px; height:22px; padding:6px; box-sizing:content-box; border-radius:var(--dsw-radius-lg); background:var(--dsw-alias-interactive-bg-hover); color:var(--dsw-alias-brand-primary); stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; fill:none}
+    [data-mm-preview] > span > span {font-size:14px; font-weight:500; line-height:20px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+    [data-mm-preview] small {color:var(--dsw-alias-label-tertiary); font-size:12px; line-height:16px}
+    [data-mm-preview] > :is(audio,video):not([hidden]) {display:block; width:100%; min-width:0; height:36px; border-radius:var(--dsw-radius-lg)}
+    [data-mm-preview] > video:not([hidden]) {height:auto; aspect-ratio:16/9}
+    [data-mm-preview] > button {cursor:pointer; font-size:12px; color:var(--dsw-alias-state-error-primary); background:transparent; border:0; height:36px}
+  `
+  function Dock(p) {
+    const projection = p.useProjection('modelSelection')
+    const current = projection?.next ?? projection?.lastUsed
+    const flags = React.useSyncExternalStore(api.subscribe,()=>api.get(current?.provider,current?.model))
+    const [error,report] = React.useState('')
+    const anchor = React.useRef(null)
+    const files = (owner.resolveDraftAttachments?.(p.input.attachmentIds) ?? []).filter(d=>marked(d.file))
+    const enabled = flags.audio || flags.video
+    const busy = p.input.phase !== 'plain' || p.session.removed || p.session.subagent != null
+    const formats = [flags.audio && '.mp3,.wav,.ogg',flags.video && '.mp4'].filter(Boolean).join(',')
+    React.useEffect(()=>{
+      if (!files.length || !owner.fileUploads) return
+      const remember = () => {
+        const statuses = owner.fileUploads.getSnapshot()
+        for (const draft of files) {
+          const ref = statuses[draft.id]?.file
+          if (!ref) continue
+          const key = keyOf(p.sessionId,ref)
+          if (cache.has(key)) continue
+          cache.set(key,draft.file)
+          bytes += draft.file.size
+          while (bytes > limit * 2 || cache.size > 64) {
+            const first = cache.keys().next().value
+            bytes -= cache.get(first).size
+            cache.delete(first)
+          }
+        }
+      }
+      const dispose = owner.fileUploads.subscribe(remember)
+      remember()
+      return dispose
+    },[p.sessionId,p.input.attachmentIds])
+    function add(list) {
+      if (!list.length || busy) return
+      report('')
+      if (list.some(f=>!flags[kind(f.name)] || !f.size)) return report('请选择非空的已启用媒体文件 '+formats)
+      if ([...list,...files.map(d=>d.file)].reduce((n,f)=>n+f.size,0)>limit) return report('本次音视频合计不能超过 32 MiB')
+      let drafts
+      try {
+        const tagged = list.map(f=>new File([f],marker+f.name,{type:f.type,lastModified:f.lastModified}))
+        drafts = owner.createDrafts(p.sessionId,tagged,true)
+        if (!p.inputActions.addAttachments(drafts.map(d=>d.id))) throw new Error('当前无法添加附件，请稍后重试')
+      } catch (e) {
+        if (drafts) owner.releaseDraftAttachments(drafts)
+        report(e.message)
+      }
+    }
+    React.useLayoutEffect(()=>{
+      const seat = anchor.current?.closest('[data-composer-seat]')
+      if (!seat || !enabled || busy) return
+      const receive = e => {
+        if (e.defaultPrevented || !e.isTrusted || e.target.closest?.('[data-composer-seat]') !== seat) return
+        if (!e.target.closest(e.type==='paste'?'[data-composer-input]':'[data-composer-card]')) return
+        const transfer = e.clipboardData ?? e.dataTransfer
+        const list = Array.from(transfer?.files ?? [])
+        if (!list.length || !list.every(f=>flags[kind(f.name)])) return
+        if (Array.from(transfer.items ?? []).some(i=>i.webkitGetAsEntry?.()?.isDirectory)) return
+        e.preventDefault(); e.stopPropagation()
+        if (e.type==='drop') seat.ownerDocument.defaultView.dispatchEvent(new Event('dragend'))
+        add(list)
+      }
+      seat.addEventListener('paste',receive,true)
+      seat.addEventListener('drop',receive,true)
+      return ()=>{
+        seat.removeEventListener('paste',receive,true)
+        seat.removeEventListener('drop',receive,true)
+      }
+    })
+    React.useLayoutEffect(()=>{
+      const seat = anchor.current?.closest('[data-composer-seat]')
+      if (seat && files.length) return previewCards(seat,files)
+    },[p.sessionId,JSON.stringify(files.map(d=>d.id))])
+    if (!enabled && !files.length || p.session.subagent != null) return null
+    const warning = error || (files.some(d=>!flags[kind(d.file.name)]) && '当前模型未启用此类附件，请移除或切换模型')
+    if (!warning) return h('span',{hidden:true,ref:anchor},files.length>0 && h('style',null,previewCSS))
+    return h('div',{ref:anchor,style:{display:'flex',alignItems:'center',gap:8,overflowX:'auto',padding:'3px 6px',fontSize:12}},
+      h('style',null,previewCSS),h('span',{role:'alert'},warning),
+      error && h('button',{type:'button',style:button,onClick:()=>report('')},'关闭'))
+  }
+  function History(p) {
+    const nodes = p.useChat(s=>s.nodes)
+    const anchor = React.useRef(null)
+    React.useLayoutEffect(()=>{
+      const host=anchor.current
+      const row=host?.closest('[data-chat-node-key]')
+      if(!row) return
+      const key=row.dataset.chatNodeKey
+      const mounted=new Map()
+      const style=row.ownerDocument.createElement('style')
+      style.textContent=previewCSS
+      function mount(card,ref){
+        return decorate(card,card,ref,async signal=>{
+          const file=cache.get(keyOf(p.sessionId,ref))
+          if(file) return file
+          const query=new URLSearchParams({session:p.sessionId,message:p.messageId,id:ref.attachmentId,name:ref.name})
+          const response=await fetch(new URL('api/multimodal-preview?'+query,card.ownerDocument.baseURI),{signal,mode:'same-origin'})
+          if(!response.ok) throw new Error('预览不可用')
+          const blob=await response.blob()
+          if(blob.size!==ref.bytes) throw new Error('附件长度异常')
+          return blob
+        })
+      }
+      function sync(){
+        const message=nodes.get(key)?.data
+        if(message?.messageId!==p.messageId) return
+        const pending=(message.content ?? []).filter(b=>b.type==='file' && marked(b.attachment)).map(b=>b.attachment)
+        if(pending.length && !style.parentNode) host.append(style)
+        const live=new Map()
+        for(const card of row.querySelectorAll('[data-message-attachments] > span[title]')) {
+          const i=pending.findIndex(ref=>ref.name===card.title)
+          if(i>=0) live.set(card,pending.splice(i,1)[0])
+        }
+        for(const [card,item] of mounted){
+          const ref=live.get(card)
+          if(ref && ref.attachmentId===item.file.attachmentId && ref.name===item.file.name && item.wrap.parentNode===card) continue
+          item.dispose();mounted.delete(card)
+        }
+        for(const [card,ref] of live) if(!mounted.has(card)) mounted.set(card,mount(card,ref))
+      }
+      const observer=new MutationObserver(sync)
+      const unsubscribe=nodes.source(key).subscribe(sync)
+      sync()
+      observer.observe(row,{childList:true,subtree:true,attributes:true,attributeFilter:['title']})
+      return ()=>{observer.disconnect();unsubscribe();style.remove();for(const item of mounted.values()) item.dispose()}
+    },[nodes,p.sessionId,p.messageId])
+    return h('span',{hidden:true,ref:anchor})
+  }
+  ctx.effect(()=>()=>{cache.clear();bytes=0})
+  for (const [name,component] of [['conversation.input.dock',Dock],['conversation.chat.user-actions',History]]) {
+    ctx.slots.inject(name,()=>ctx.slots.register({name,id:'multimodal-input',order:30},component))
+  }
+}

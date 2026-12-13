@@ -1,0 +1,16 @@
+{
+  "name": "@local/multimodal-input",
+  "version": "1.0.0",
+  "license": "MIT",
+  "repository": "github:Emilia-GH/dsh-multimodal-input",
+  "private": true,
+  "type": "module",
+  "icon": "./icon.svg",
+  "exports": {".": "./index.js", "./client": "./client.js", "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg"},
+  "files": ["index.js", "preview.js", "transport.js", "video.js", "client.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "scripts": {"build": "node build.js", "test": "node --test"},
+  "dsh": {
+    "bundle": {"patch": "./cordis.patch.yml"},
+    "client": {"platform": "web", "immediately": true, "inject": ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-settings-models"]}
+  }
+}
