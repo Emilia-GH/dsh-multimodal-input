@@ -190,22 +190,24 @@ function installMedia(ctx, api) {
       h('style',null,previewCSS),h('span',{role:'alert'},warning),
       error && h('button',{type:'button',style:button,onClick:()=>report('')},'关闭'))
   }
+  // Session-standard useChat is available on the dock even on 0.2.2,
+  // which lacks the per-message user-actions slot.
   function History(p) {
     const nodes = p.useChat(s=>s.nodes)
     const anchor = React.useRef(null)
     React.useLayoutEffect(()=>{
       const host=anchor.current
-      const row=host?.closest('[data-chat-node-key]')
-      if(!row) return
-      const key=row.dataset.chatNodeKey
+      const root=host?.closest('[data-conversation-session]')
+      if(!root || root.dataset.conversationSession!==p.sessionId) return
       const mounted=new Map()
-      const style=row.ownerDocument.createElement('style')
+      const subscriptions=new Map()
+      const style=root.ownerDocument.createElement('style')
       style.textContent=previewCSS
-      function mount(card,ref){
+      function mount(card,ref,messageId){
         return decorate(card,card,ref,async signal=>{
           const file=cache.get(keyOf(p.sessionId,ref))
           if(file) return file
-          const query=new URLSearchParams({session:p.sessionId,message:p.messageId,id:ref.attachmentId,name:ref.name})
+          const query=new URLSearchParams({session:p.sessionId,message:messageId,id:ref.attachmentId,name:ref.name})
           const response=await fetch(new URL('api/multimodal-preview?'+query,card.ownerDocument.baseURI),{signal,mode:'same-origin'})
           if(!response.ok) throw new Error('预览不可用')
           const blob=await response.blob()
@@ -214,32 +216,44 @@ function installMedia(ctx, api) {
         })
       }
       function sync(){
-        const message=nodes.get(key)?.data
-        if(message?.messageId!==p.messageId) return
-        const pending=(message.content ?? []).filter(b=>b.type==='file' && marked(b.attachment)).map(b=>b.attachment)
-        if(pending.length && !style.parentNode) host.append(style)
         const live=new Map()
-        for(const card of row.querySelectorAll('[data-message-attachments] > span[title]')) {
-          const i=pending.findIndex(ref=>ref.name===card.title)
-          if(i>=0) live.set(card,pending.splice(i,1)[0])
+        const keys=new Set()
+        for(const group of root.querySelectorAll('[data-message-attachments]')) {
+          if(group.closest('[data-conversation-session]')!==root) continue
+          const key=group.closest('[data-chat-node-key]')?.dataset.chatNodeKey
+          if(!key || !group.querySelector('span[title^="__dsh_mm1__"]')) continue
+          keys.add(key)
+          if(!subscriptions.has(key)) subscriptions.set(key,nodes.source(key).subscribe(sync))
+          const message=nodes.get(key)?.data
+          if(!message?.messageId) continue
+          const pending=(message.content ?? []).filter(b=>b.type==='file' && marked(b.attachment)).map(b=>b.attachment)
+          for(const card of group.querySelectorAll(':scope > span[title]')) {
+            const i=pending.findIndex(ref=>ref.name===card.title)
+            if(i>=0) live.set(card,{ref:pending.splice(i,1)[0],messageId:message.messageId})
+          }
         }
+        for(const [key,off] of subscriptions) if(!keys.has(key)){off();subscriptions.delete(key)}
+        if(live.size && !style.parentNode) host.append(style)
         for(const [card,item] of mounted){
-          const ref=live.get(card)
-          if(ref && ref.attachmentId===item.file.attachmentId && ref.name===item.file.name && item.wrap.parentNode===card) continue
+          const {ref,messageId}=live.get(card) ?? {}
+          if(ref && messageId===item.messageId && ref.attachmentId===item.file.attachmentId && ref.name===item.file.name && item.wrap.parentNode===card) continue
           item.dispose();mounted.delete(card)
         }
-        for(const [card,ref] of live) if(!mounted.has(card)) mounted.set(card,mount(card,ref))
+        for(const [card,{ref,messageId}] of live) if(!mounted.has(card)) mounted.set(card,{...mount(card,ref,messageId),messageId})
       }
-      const observer=new MutationObserver(sync)
-      const unsubscribe=nodes.source(key).subscribe(sync)
+      const selector='[data-message-attachments]'
+      const observer=new MutationObserver(records=>{
+        if(records.some(r=>r.target.closest?.(selector) || r.attributeName==='data-chat-node-key' ||
+          [...r.addedNodes,...r.removedNodes].some(n=>n.matches?.(selector)||n.querySelector?.(selector)))) sync()
+      })
       sync()
-      observer.observe(row,{childList:true,subtree:true,attributes:true,attributeFilter:['title']})
-      return ()=>{observer.disconnect();unsubscribe();style.remove();for(const item of mounted.values()) item.dispose()}
-    },[nodes,p.sessionId,p.messageId])
+      observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['title','data-chat-node-key']})
+      return ()=>{observer.disconnect();for(const off of subscriptions.values()) off();style.remove();for(const item of mounted.values()) item.dispose()}
+    },[nodes,p.sessionId])
     return h('span',{hidden:true,ref:anchor})
   }
   ctx.effect(()=>()=>{cache.clear();bytes=0})
-  for (const [name,component] of [['conversation.input.dock',Dock],['conversation.chat.user-actions',History]]) {
-    ctx.slots.inject(name,()=>ctx.slots.register({name,id:'multimodal-input',order:30},component))
-  }
+  const name='conversation.input.dock'
+  ctx.slots.inject(name,()=>ctx.slots.register({name,id:'multimodal-input',order:30},
+    p=>h(React.Fragment,null,h(Dock,p),h(History,p))))
 }

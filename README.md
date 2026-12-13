@@ -5,7 +5,7 @@
 ## 安装与试用
 
 1. 下载本仓库的 ZIP 并解压。使用 Node.js 24，在包含 `package.json` 的目录运行 `npm pack`。仓库已包含前端构建产物。
-2. 在 DSH 插件管理中安装生成的 `local-multimodal-input-1.0.1.tgz`。使用 Linux Web 配置时，也可以在该目录运行 `dsh plugin --profile web add "$PWD/local-multimodal-input-1.0.1.tgz"`。按 DSH 提示重启并刷新页面。
+2. 在 DSH 插件管理中安装生成的 `local-multimodal-input-1.0.2.tgz`。使用 Linux Web 配置时，也可以在该目录运行 `dsh plugin --profile web add "$PWD/local-multimodal-input-1.0.2.tgz"`。按 DSH 提示重启并刷新页面。
 3. 若要通过 Responses 接口发送视频，请在运行 DSH 的主机安装 FFmpeg，确保服务账户能执行 `ffmpeg -version`。Windows 也可使用 DSH 主目录下 `bin/ffmpeg` 中的兼容程序。
 4. 在「设置 → 模型」为目标模型打开对应输入。先用几秒钟的 MP4 测试，问「开头和结尾的画面有什么变化？」需要听声音时同时打开音频。
 
