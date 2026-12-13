@@ -2,7 +2,12 @@
 // existing rows of saved providers, leaving React's own controls untouched.
 function installSettings(ctx, api) {
   return ctx.effect(() => {
-    const cardSelector = 'li[class*="_rowCardOpen"]'
+    // 0.2.2 has no open class, and places a drag button before the ID.
+    const cardSelector = 'li[class*="_rowCard"]'
+    const actionsSelector = '[class*="_editorActions"]'
+    const idSelector = '[data-expanded] > label:first-of-type input[type="text"], [class*="_modelRow"] > label:first-of-type input[type="text"]'
+    const editorOf = actions => actions.parentElement.matches('[class$="_editor"], [class*="_editor "]')
+      ? actions.parentElement : actions.parentElement.parentElement
     const selector = '[data-mm-input]'
     const drafts = new Map()
     const style = document.createElement('style')
@@ -15,7 +20,7 @@ function installSettings(ctx, api) {
     function commit(state) {
       for (const [row, draft] of state.changes) {
         if (!state.editor.contains(row)) continue
-        const id = row.querySelector('[data-expanded] > label:first-child input')?.value.trim()
+        const id = row.querySelector(idSelector)?.value.trim()
           ?? row.querySelector('[class*="_modelSummaryId"]:not([data-unnamed])')?.textContent.trim()
         if (!id || id !== draft.id) continue
         const { audio, video } = draft
@@ -26,7 +31,7 @@ function installSettings(ctx, api) {
     }
 
     function renderRow(state, row) {
-      const field = row.querySelector('[data-expanded] > label:first-child input[type="text"]')
+      const field = row.querySelector(idSelector)
       const choices = row.querySelector('fieldset > [class*="_modelInputChoices"]')
       const native = choices?.querySelectorAll(':scope > label:not([data-mm-input]) input[type="checkbox"]')
       if (!field || native?.length !== 2) return
@@ -66,13 +71,13 @@ function installSettings(ctx, api) {
         // the directory before publishing savedNotice. Cancel discards drafts.
         if (state.saving && state.changes.size && state.section.isConnected) {
           if (state.section.querySelector(':scope > [class*="_savedNotice"][role="status"]')) commit(state)
-          else if (!state.section.querySelector(cardSelector)) continue
+          else if (!state.section.querySelector(`${cardSelector} ${actionsSelector}`)) continue
         }
         drafts.delete(editor)
       }
       for (const card of document.querySelectorAll(cardSelector)) {
-        const actions = card.querySelector('[class*="_editorActions"]')
-        const editor = actions?.parentElement?.parentElement
+        const actions = card.querySelector(actionsSelector)
+        const editor = actions && editorOf(actions)
         if (!editor || !card.parentElement?.parentElement) continue
         let state = drafts.get(editor)
         if (!state) {
@@ -88,11 +93,11 @@ function installSettings(ctx, api) {
     function click(event) {
       const button = event.target.closest?.('button')
       if (!button || button.disabled || !button.parentElement?.matches('[class*="_editorActions"]')) return
-      const state = drafts.get(button.parentElement.parentElement.parentElement)
+      const state = drafts.get(editorOf(button.parentElement))
       if (state) state.saving = button.matches('[class*="_primaryButton"]')
     }
     function edit(event) {
-      if (event.target.matches?.('[data-row-key] [data-expanded] > label:first-child input[type="text"]')) refresh()
+      if (event.target.closest?.('[data-row-key]') && event.target.matches(idSelector)) refresh()
     }
     const observer = new MutationObserver(records => {
       if (drafts.size || records.some(r => Array.from(r.addedNodes).some(n => n.nodeType === 1 &&
