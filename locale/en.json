@@ -1,1 +1,1 @@
-{"meta":{"title":"Multimodal input","description":"Enable audio and video per model under Settings → Models. Check provider support before sending. Requests may include media from conversation history."}}
+{"meta":{"title":"Multimodal input","description":"Paste GIFs directly for models with image input. Enable audio or video under Settings → Models. Video tries native input first and falls back to local frame sampling. Media is sent to the selected provider."}}

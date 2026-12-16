@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {runInThisContext} from 'node:vm'
 const createPreferences = runInThisContext(`(() => {${readFileSync(new URL('runtime.js',import.meta.url),'utf8')}\nreturn createPreferences})()`)
 test('settings persist per route, merge concurrent edits, surface refusals', async () => {
-  let doc = {ns:'multimodal-input',revision:1,value:{routes:[]}}
+  let doc = {ns:'multimodal-input',revision:1,value:{routes:[{provider:'old',model:'m',audio:false,video:false,gif:true}]}}
   let refuse = false
   const settings = {
     describe: async () => ({ok:true,value:{namespaces:[doc]}}),
@@ -23,6 +23,8 @@ test('settings persist per route, merge concurrent edits, surface refusals', asy
   assert.equal(api.get('a','m').audio,false)
   await Promise.all([api.set('a','m',{audio:true}),api.set('b','m',{video:true})])
   assert.equal(updates,2)
+  assert.equal(doc.value.routes.length,2)
+  assert.ok(doc.value.routes.every(r=>!('gif' in r)))
   remove()
   assert.equal(api.get('a','m').audio,true)
   assert.equal(api.get('b','m').audio,false)

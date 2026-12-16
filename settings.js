@@ -50,7 +50,8 @@ function installSettings(ctx, api) {
           label = native[1].closest('label').cloneNode(true)
           label.dataset.mmInput = key
           label.removeAttribute('title')
-          label.lastElementChild.textContent = key === 'audio' ? (zh ? '音频' : 'Audio') : (zh ? '视频' : 'Video')
+          label.lastElementChild.textContent = key === 'audio' ? (zh ? '音频' : 'Audio')
+            : (zh ? '视频' : 'Video')
           label.addEventListener('change', () => {
             const selected = name => choices.querySelector(`[data-mm-input="${name}"] input`).checked
             state.changes.set(row, { id: field.value.trim(), audio: selected('audio'), video: selected('video') })

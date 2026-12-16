@@ -21,7 +21,8 @@ function createPreferences(remote) {
     const write = pending.then(async () => {
       if (!provider || !model) throw new Error('请先选择渠道和模型')
       await refresh()
-      const routes = (snapshot.value.routes ?? []).filter(r => r.provider !== provider || r.model !== model)
+      const routes = (snapshot.value.routes ?? []).filter(r => (r.audio || r.video) && (r.provider !== provider || r.model !== model))
+        .map(({provider,model,audio,video})=>({provider,model,audio,video}))
       if (flags.audio || flags.video) routes.push({provider,model,audio:flags.audio===true,video:flags.video===true})
       publish(unwrap(await remote.settings.update(namespace,{routes},snapshot.revision)))
     })

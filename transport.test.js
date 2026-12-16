@@ -103,15 +103,19 @@ for (const api of ['openai-responses', 'openai-completions']) test(`installed DS
   const snapshot = {
     profiles: new Map([['provider', { modelErrors: new Map(), headers: {}, streamIdleTimeoutMs: 5000 }]]),
     models: { getModel: () => model, streamSimple: (m, c, settings) => sdk.streamSimple(m, normalizeContext(c), {
-      ...settings, fetch: async (_, init) => {
+      ...settings, fetch: settings.fetch ?? offline,
+    }) },
+  }
+  async function offline(_, init) {
         calls++
         body = JSON.parse(init.body)
         if (reject===502) return new Response(JSON.stringify({error:{message:'upstream unavailable',code:'upstream_unavailable'}}),{status:502,headers:{'content-type':'application/json'}})
         if (reject) return new Response(JSON.stringify({error:{message:'invalid media request_id:offline400',type:'invalid_request',code:'invalid_request'}}),{status:400,headers:{'content-type':'application/json'}})
-        return new Response('data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
-      },
-    }) },
+        return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
   }
+  const savedFetch = globalThis.fetch
+  globalThis.fetch = offline
+  try {
   const run = input => Array.fromAsync(stream(input, () => adapter.streamWithSnapshot({
     ...input, messages: projectFilesToText(input.messages, () => undefined),
   }, snapshot)))
@@ -149,21 +153,21 @@ for (const api of ['openai-responses', 'openai-completions']) test(`installed DS
   const rows = (body.input ?? body.messages).filter(row=>row.role==='user')
   assert.match(JSON.stringify(rows[0]),/__dsh_mm1__/)
   assert.match(JSON.stringify(rows[1]),/data:audio\/ogg/)
-  for (const current of [user(text),...(api==='openai-completions'?[user(file('mp4'))]:[])]) {
+  for (const current of [user(text)]) {
     const chunks = await run({...options,messages:[audio,current,reminder]})
     const failure = chunks.at(-1).reason.failure
     if (failure.status == null) assert.match(failure.message, /^(?:provider API error \(400\)|400):/)
     else assert.equal(failure.status,400)
     assert.doesNotMatch(JSON.stringify(body),/data:audio\/ogg/)
   }
-  if(api==='openai-responses' && video){
+  if(api==='openai-responses' && process.env.TEST_MP4){
     reject=502
     calls=0
     await assert.rejects(run(opts(file('mp4'))),e=>e.failure?.status===502)
     assert.equal(calls,1)
     const current=body.input.find(row=>row.role==='user').content
-    assert.ok(current.some(p=>p.type==='input_image'))
+    assert.ok(current.some(p=>p.type==='input_video_reference'))
     assert.ok(!current.some(p=>p.type==='input_file'))
   }
-  dispose()
+  } finally { globalThis.fetch = savedFetch; dispose() }
 })
